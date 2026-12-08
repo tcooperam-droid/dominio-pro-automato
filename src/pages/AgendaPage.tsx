@@ -226,6 +226,7 @@ const AppointmentBlock = memo(function AppointmentBlock({
   isBlocked,
   onClick,
   onDragStart,
+  onResizeStart,
   startHour,
 }: {
   appt: Appointment;
@@ -234,6 +235,7 @@ const AppointmentBlock = memo(function AppointmentBlock({
   isBlocked: boolean;
   onClick: () => void;
   onDragStart: (appt: Appointment, y: number, x: number) => void;
+  onResizeStart: (appt: Appointment, y: number) => void;
   startHour: number;
 }) {
   const start  = new Date(appt.startTime);
@@ -262,6 +264,7 @@ const AppointmentBlock = memo(function AppointmentBlock({
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.stopPropagation();
     didDrag.current = false;  // zera aqui, não no pointerup
+    openedOnPointerUp.current = false;
     dragReady.current = false;
     pointerStart.current = { y: e.clientY, x: e.clientX };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -288,6 +291,8 @@ const AppointmentBlock = memo(function AppointmentBlock({
 
     // Touch: se mover mais de 10px antes do long press, cancela (vira scroll)
     if (e.pointerType !== "mouse" && !dragReady.current && dist > 10) {
+      // Movimento antes do long press é rolagem, não abertura do modal.
+      didDrag.current = true;
       cancelLongPress();
       return;
     }
@@ -312,6 +317,12 @@ const AppointmentBlock = memo(function AppointmentBlock({
       onClick();
     }
   }, [cancelLongPress, onClick]);
+  const handleResizePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onResizeStart(appt, e.clientY);
+  }, [appt, onResizeStart]);
 
   return (
     <div
@@ -385,6 +396,17 @@ const AppointmentBlock = memo(function AppointmentBlock({
           R$ {appt.totalPrice.toFixed(2)}
         </p>
       )}
+      {!isBlocked && (
+        <div
+          role="separator"
+          aria-label="Ajustar duração do agendamento"
+          title="Arraste para ajustar a duração"
+          onPointerDown={handleResizePointerDown}
+          className="absolute bottom-0 left-0 right-0 h-3 cursor-ns-resize flex items-end justify-center opacity-0 hover:opacity-100 focus:opacity-100"
+        >
+          <span className="mb-0.5 h-0.5 w-8 rounded-full bg-white/70" />
+        </div>
+      )}
     </div>
   );
 });
@@ -399,6 +421,7 @@ const EmployeeColumn = memo(function EmployeeColumn({
   onColumnClick,
   onAppointmentClick,
   onDragStart,
+  onResizeStart,
   startHour,
   totalHours,
   snapMinutes,
@@ -411,6 +434,7 @@ const EmployeeColumn = memo(function EmployeeColumn({
   onColumnClick: (empId: number, hour: number, minute: number) => void;
   onAppointmentClick: (appt: Appointment) => void;
   onDragStart: (appt: Appointment, y: number, x: number) => void;
+  onResizeStart: (appt: Appointment, y: number) => void;
   startHour: number;
   totalHours: number;
   snapMinutes: number;
@@ -462,6 +486,7 @@ const EmployeeColumn = memo(function EmployeeColumn({
             isBlocked={isTimeBlock(appt)}
             onClick={() => onAppointmentClick(appt)}
             onDragStart={onDragStart}
+            onResizeStart={onResizeStart}
             startHour={startHour}
           />
         );
@@ -701,10 +726,26 @@ export default function AgendaPage() {
   const [dragging, setDragging]           = useState<Appointment | null>(null);
   const [dragPos, setDragPos]             = useState({ x: 0, y: 0 });
   const [dragOverEmpId, setDragOverEmpId] = useState<number | null>(null);
+  const [resizing, setResizing] = useState<{
+    appt: Appointment;
+    startY: number;
+    originalEndTime: string;
+    lastEndTime: string;
+  } | null>(null);
   const dragStartY   = useRef(0);
   const dragStartX   = useRef(0);
   const dragOffsetY  = useRef(0); // offset do toque dentro do bloco arrastado
   const gridRef     = useRef<HTMLDivElement>(null);
+
+  const handleResizeStart = useCallback((appt: Appointment, y: number) => {
+    capturePending();
+    setResizing({
+      appt,
+      startY: y,
+      originalEndTime: appt.endTime,
+      lastEndTime: appt.endTime,
+    });
+  }, [capturePending]);
 
   const employees = useMemo(() => employeesStore.list(true), [refreshKey]);
   const appointments = useMemo(() => appointmentsStore.list({ date: selectedDate }), [selectedDate, refreshKey]);
@@ -840,6 +881,64 @@ export default function AgendaPage() {
       window.removeEventListener("pointercancel", onCancel);
     };
   }, [dragging, getEmpAtX, START_HOUR, END_HOUR, SNAP_MINUTES, currentDate]);
+
+  // ── Redimensionamento da duração pela alça inferior ───────────────────────
+  useEffect(() => {
+    if (!resizing) return;
+
+    const onMove = (e: PointerEvent) => {
+      const start = new Date(resizing.appt.startTime);
+      const originalEnd = new Date(resizing.originalEndTime);
+      const originalDuration = (originalEnd.getTime() - start.getTime()) / 60_000;
+      const deltaMinutes = ((e.clientY - resizing.startY) / HOUR_HEIGHT) * 60;
+      const snappedDelta = snapToGrid(deltaMinutes, SNAP_MINUTES);
+      const startMinutes = start.getHours() * 60 + start.getMinutes();
+      const maxDuration = Math.max(SNAP_MINUTES, END_HOUR * 60 - startMinutes);
+      const duration = Math.min(maxDuration, Math.max(SNAP_MINUTES, originalDuration + snappedDelta));
+      const newEnd = new Date(start.getTime() + duration * 60_000).toISOString();
+
+      if (newEnd === resizing.lastEndTime) return;
+      appointmentsStore.updateLocal(resizing.appt.id, { endTime: newEnd });
+      setResizing(current => current ? { ...current, lastEndTime: newEnd } : current);
+      setRefreshKey(k => k + 1);
+    };
+
+    const onUp = async () => {
+      const current = resizing;
+      setResizing(null);
+      if (current.lastEndTime === current.originalEndTime) {
+        discardPending();
+        return;
+      }
+
+      try {
+        await appointmentsStore.update(current.appt.id, { endTime: current.lastEndTime });
+        commitSnapshot();
+        toast.success("Duração do agendamento atualizada!");
+      } catch {
+        discardPending();
+        appointmentsStore.updateLocal(current.appt.id, { endTime: current.originalEndTime });
+        setRefreshKey(k => k + 1);
+        toast.error("Erro ao ajustar a duração — revertendo");
+      }
+    };
+
+    const onCancel = () => {
+      appointmentsStore.updateLocal(resizing.appt.id, { endTime: resizing.originalEndTime });
+      discardPending();
+      setResizing(null);
+      setRefreshKey(k => k + 1);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [resizing, END_HOUR, SNAP_MINUTES, commitSnapshot, discardPending]);
 
   // ── Drag start ────────────────────────────────────────────────────────────
   const handleDragStart = useCallback((appt: Appointment, y: number, x: number) => {
@@ -1098,6 +1197,7 @@ export default function AgendaPage() {
                     onColumnClick={openNew}
                     onAppointmentClick={openEdit}
                     onDragStart={handleDragStart}
+                    onResizeStart={handleResizeStart}
                     startHour={START_HOUR}
                     totalHours={TOTAL_HOURS}
                     snapMinutes={SNAP_MINUTES}
