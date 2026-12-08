@@ -20,7 +20,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Plus, Trash2, Clock, DollarSign, X, Link2, UserPlus, Search, RotateCcw, History } from "lucide-react";
+import { Plus, Trash2, Clock, DollarSign, X, Link2, Search, RotateCcw, History } from "lucide-react";
 import {
   employeesStore, servicesStore, appointmentsStore, clientsStore,
   type Appointment, type AppointmentService,
@@ -790,18 +790,6 @@ export default function AppointmentModal({
             </div>
           )}
 
-          {/* Add another service for same client */}
-          {onAddGroupService && (
-            <button
-              type="button"
-              onClick={handleAddGroupService}
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border border-dashed border-primary/50 text-sm text-primary hover:bg-primary/5 transition-colors disabled:opacity-50"
-            >
-              <UserPlus className="w-4 h-4" />
-              Adicionar outro serviço para este cliente
-            </button>
-          )}
         </div>
 
         <DialogFooter className="gap-2 sm:gap-0">
