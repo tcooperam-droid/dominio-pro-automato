@@ -20,10 +20,12 @@ const COLORS = ["#ec4899", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444"
 interface ServiceForm {
   name: string; description: string; durationMinutes: number;
   price: string; materialCostPercent: string; color: string; active: boolean;
+  commissionMode: "cost_first";
 }
 
 const defaultForm = (): ServiceForm => ({
   name: "", description: "", durationMinutes: 60, price: "", materialCostPercent: "0", color: COLORS[0], active: true,
+  commissionMode: "cost_first",
 });
 
 export default function ServicosPage() {
@@ -45,6 +47,7 @@ export default function ServicosPage() {
       price: String(svc.price.toFixed(2)),
       materialCostPercent: String(svc.materialCostPercent ?? 0),
       color: svc.color, active: svc.active,
+      commissionMode: "cost_first",
     });
     setModalOpen(true);
   };
@@ -59,6 +62,7 @@ export default function ServicosPage() {
         durationMinutes: form.durationMinutes, price: parseFloat(form.price),
         materialCostPercent: parseFloat(form.materialCostPercent) || 0,
         color: form.color, active: form.active,
+        commissionMode: "cost_first" as const,
       };
       if (editingId) {
         await servicesStore.update(editingId, payload);
@@ -69,7 +73,9 @@ export default function ServicosPage() {
       }
       setModalOpen(false);
       setRefreshKey(k => k + 1);
-    } catch { toast.error("Erro ao salvar"); } finally { setLoading(false); }
+    } catch (error: any) {
+      toast.error(error?.message ?? "Erro ao salvar");
+    } finally { setLoading(false); }
   };
 
   const handleDeactivate = async (svc: Service) => {
@@ -214,4 +220,3 @@ export default function ServicosPage() {
     </div>
   );
 }
-
